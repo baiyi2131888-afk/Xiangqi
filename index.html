@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="象棋">
+<link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'%3E%3Crect width='180' height='180' fill='%23e8c58a'/%3E%3Ccircle cx='90' cy='90' r='64' fill='%23f6e2b8' stroke='%23b22' stroke-width='6'/%3E%3Ctext x='90' y='112' font-size='70' text-anchor='middle' fill='%23b22' font-family='serif'%3E帅%3C/text%3E%3C/svg%3E">
+<title>中国象棋</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+html,body{margin:0;height:100%;background:#2b2118;color:#f3e3c3;font-family:-apple-system,"PingFang SC",sans-serif;overflow:hidden}
+#app{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;padding:env(safe-area-inset-top) 8px env(safe-area-inset-bottom)}
+#status{font-size:18px;margin:6px 0;min-height:26px;text-align:center}
+canvas{background:#e8c58a;border-radius:6px;touch-action:none}
+#bar{display:flex;gap:10px;margin-top:10px;align-items:center;flex-wrap:wrap;justify-content:center}
+button,select{font-size:16px;padding:8px 14px;border-radius:8px;border:none;background:#8a5a2b;color:#fff}
+</style>
+</head>
+<body>
+<div id="app">
+<div id="status">你执红先走</div>
+<canvas id="c"></canvas>
+<div id="bar">
+<button id="undo">悔棋</button>
+<button id="restart">重新开始</button>
+<select id="level">
+<option value="1">入门</option>
+<option value="2" selected>一般</option>
+<option value="3">稍强</option>
+</select>
+</div>
+</div>
+<script>
+// 棋盘 10行9列。大写=红，小写=黑
+// r车 n马 b象/相 a士/仕 k将/帅 c炮 p卒/兵
+const INIT=[
+"rnbakabnr",
+".........",
+".c.....c.",
+"p.p.p.p.p",
+".........",
+".........",
+"P.P.P.P.P",
+".C.....C.",
+".........",
+"RNBAKABNR"];
+const NAME={R:"车",N:"马",B:"相",A:"仕",K:"帅",C:"炮",P:"兵",r:"车",n:"马",b:"象",a:"士",k:"将",c:"炮",p:"卒"};
+const VAL={r:900,n:400,b:200,a:200,k:10000,c:450,p:100};
+let board,turn,sel,moves,hist,over,last;
+const isRed=ch=>ch>='A'&&ch<='Z';
+const side=ch=>ch==='.'?0:(isRed(ch)?1:-1);
+const inb=(r,c)=>r>=0&&r<10&&c>=0&&c<9;
+
+function newGame(){
+  board=INIT.map(r=>r.split(''));
+  turn=1;sel=null;moves=[];hist=[];over=false;last=null;
+  setStatus();draw();
+}
+function setStatus(t){
+  document.getElementById('status').textContent=t||(turn===1?'轮到你（红方）':'电脑思考中…');
+}
+
+// 生成某方所有伪合法走法
+function gen(b,s){
+  const out=[];
+  for(let r=0;r<10;r++)for(let c=0;c<9;c++){
+    const ch=b[r][c];
+    if(side(ch)!==s)continue;
+    const t=ch.toLowerCase();
+    const add=(nr,nc)=>{if(inb(nr,nc)&&side(b[nr][nc])!==s)out.push([r,c,nr,nc]);};
+    const dirs=[[1,0],[-1,0],[0,1],[0,-1]];
+    if(t==='r'){
+      for(const[d1,d2]of dirs){
+        let nr=r+d1,nc=c+d2;
+        while(inb(nr,nc)){
+          if(b[nr][nc]==='.')out.push([r,c,nr,nc]);
+          else{if(side(b[nr][nc])!==s)out.push([r,c,nr,nc]);break;}
+          nr+=d1;nc+=d2;
+        }
+      }
+    }else if(t==='c'){
+      for(const[d1,d2]of dirs){
+        let nr=r+d1,nc=c+d2;
+        while(inb(nr,nc)&&b[nr][nc]==='.'){out.push([r,c,nr,nc]);nr+=d1;nc+=d2;}
+        nr+=d1;nc+=d2;
+        while(inb(nr,nc)){
+          if(b[nr][nc]!=='.'){if(side(b[nr][nc])!==s)out.push([r,c,nr,nc]);break;}
+          nr+=d1;nc+=d2;
+        }
+      }
+    }else if(t==='n'){
+      for(const[d1,d2,l1,l2]of[[-2,-1,-1,0],[-2,1,-1,0],[2,-1,1,0],[2,1,1,0],[-1,-2,0,-1],[1,-2,0,-1],[-1,2,0,1],[1,2,0,1]]){
+        if(inb(r+l1,c+l2)&&b[r+l1][c+l2]==='.')add(r+d1,c+d2);
+      }
+    }else if(t==='b'){
+      for(const[d1,d2]of[[2,2],[2,-2],[-2,2],[-2,-2]]){
+        const nr=r+d1,nc=c+d2;
+        if(!inb(nr,nc))continue;
+        if(b[r+d1/2][c+d2/2]!=='.')continue;
+        if(s===1&&nr<5)continue;
+        if(s===-1&&nr>4)continue;
+        add(nr,nc);
+      }
+    }else if(t==='a'){
+      for(const[d1,d2]of[[1,1],[1,-1],[-1,1],[-1,-1]]){
+        const nr=r+d1,nc=c+d2;
+        if(nc<3||nc>5)continue;
+        if(s===1&&(nr<7||nr>9))continue;
+        if(s===-1&&(nr<0||nr>2))continue;
+        add(nr,nc);
+      }
+    }else if(t==='k'){
+      for(const[d1,d2]of dirs){
+        const nr=r+d1,nc=c+d2;
+        if(nc<3||nc>5)continue;
+        if(s===1&&(nr<7||nr>9))continue;
+        if(s===-1&&(nr<0||nr>2))continue;
+        add(nr,nc);
+      }
+    }else if(t==='p'){
+      const f=s===1?-1:1;
+      add(r+f,c);
+      const crossed=s===1?r<=4:r>=5;
+      if(crossed){add(r,c-1);add(r,c+1);}
+    }
+  }
+  return out;
+}
+function findKing(b,s){
+  const k=s===1?'K':'k';
+  for(let r=0;r<10;r++)for(let c=0;c<9;c++)if(b[r][c]===k)return[r,c];
+  return null;
+}
+// 是否被将军（含将帅对面）
+function inCheck(b,s){
+  const k=findKing(b,s);
+  if(!k)return true;
+  const ok=findKing(b,-s);
+  if(ok&&ok[1]===k[1]){
+    let blocked=false;
+    for(let r=Math.min(k[0],ok[0])+1;r<Math.max(k[0],ok[0]);r++){
+      if(b[r][k[1]]!=='.'){blocked=true;break;}
+    }
+    if(!blocked)return true;
+  }
+  for(const m of gen(b,-s))if(m[2]===k[0]&&m[3]===k[1])return true;
+  return false;
+}
+function apply(b,m){const cap=b[m[2]][m[3]];b[m[2]][m[3]]=b[m[0]][m[1]];b[m[0]][m[1]]='.';return cap;}
+function undoMove(b,m,cap){b[m[0]][m[1]]=b[m[2]][m[3]];b[m[2]][m[3]]=cap;}
+function legal(b,s){
+  const out=[];
+  for(const m of gen(b,s)){
+    const cap=apply(b,m);
+    if(!inCheck(b,s))out.push(m);
+    undoMove(b,m,cap);
+  }
+  return out;
+}
+
+// 评估：正数对黑方有利
+function evaluate(b){
+  let sc=0;
+  for(let r=0;r<10;r++)for(let c=0;c<9;c++){
+    const ch=b[r][c];
+    if(ch==='.')continue;
+    const t=ch.toLowerCase();
+    let v=VAL[t];
+    const adv=isRed(ch)?(9-r):r;
+    if(t==='p')v+=adv>=5?40+(4-Math.abs(c-4))*4:0;
+    if(t==='n'||t==='c'||t==='r')v+=(4-Math.abs(c-4))*3;
+    sc+=isRed(ch)?-v:v;
+  }
+  return sc;
+}
+
+// 电脑搜索（alpha-beta）
+function search(b,depth,alpha,beta,s){
+  if(depth===0)return evaluate(b);
+  const ms=legal(b,s);
+  if(ms.length===0)return s===-1?-99999:99999;
+  const capVal=m=>VAL[b[m[2]][m[3]].toLowerCase()]||0;
+  ms.sort((x,y)=>capVal(y)-capVal(x));
+  if(s===-1){
+    let best=-Infinity;
+    for(const m of ms){
+      const cap=apply(b,m);
+      const v=search(b,depth-1,alpha,beta,1);
+      undoMove(b,m,cap);
+      if(v>best)best=v;
+      if(best>alpha)alpha=best;
+      if(alpha>=beta)break;
+    }
+    return best;
+  }else{
+    let best=Infinity;
+    for(const m of ms){
+      const cap=apply(b,m);
+      const v=search(b,depth-1,alpha,beta,-1);
+      undoMove(b,m,cap);
+      if(v<best)best=v;
+      if(best<beta)beta=best;
+      if(alpha>=beta)break;
+    }
+    return best;
+  }
+}
+function aiMove(){
+  const lv=+document.getElementById('level').value;
+  const depth=lv;                                  // 难度：搜索层数
+  const noise=lv===1?160:lv===2?60:20;             // 随机扰动：越大越容易犯错
+  const ms=legal(board,-1);
+  if(ms.length===0){endGame('你赢了！黑方无路可走');return;}
+  let best=null,bv=-Infinity;
+  for(const m of ms){
+    const cap=apply(board,m);
+    const v=search(board,depth-1,-Infinity,Infinity,1)+(Math.random()*noise);
+    undoMove(board,m,cap);
+    if(v>bv){bv=v;best=m;}
+  }
+  hist.push({m:best,cap:apply(board,best)});
+  last=best;turn=1;
+  if(legal(board,1).length===0)endGame('电脑赢了，再来一局吧');
+  else if(inCheck(board,1))setStatus('将军！请应将');
+  else setStatus();
+  draw();
+}
+function endGame(t){over=true;setStatus(t);draw();}
+
+// 绘制
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+let W,H,cell,ox,oy;
+function resize(){
+  const maxW=Math.min(window.innerWidth-16,520);
+  const maxH=window.innerHeight-170;
+  cell=Math.floor(Math.min(maxW/9,maxH/10));
+  W=cell*9;H=cell*10;
+  const dpr=window.devicePixelRatio||1;
+  cv.width=W*dpr;cv.height=H*dpr;
+  cv.style.width=W+'px';cv.style.height=H+'px';
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ox=cell/2;oy=cell/2;
+  draw();
+}
+function line(x1,y1,x2,y2){ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();}
+function draw(){
+  if(!board)return;
+  ctx.clearRect(0,0,W,H);
+  ctx.strokeStyle='#5a3a16';ctx.lineWidth=1.5;
+  for(let r=0;r<10;r++)line(ox,oy+r*cell,ox+8*cell,oy+r*cell);
+  for(let c=0;c<9;c++){
+    if(c===0||c===8)line(ox+c*cell,oy,ox+c*cell,oy+9*cell);
+    else{
+      line(ox+c*cell,oy,ox+c*cell,oy+4*cell);
+      line(ox+c*cell,oy+5*cell,ox+c*cell,oy+9*cell);
+    }
+  }
+  for(const[r0,r1]of[[0,2],[7,9]]){
+    line(ox+3*cell,oy+r0*cell,ox+5*cell,oy+r1*cell);
+    line(ox+5*cell,oy+r0*cell,ox+3*cell,oy+r1*cell);
+  }
+  ctx.fillStyle='#5a3a16';
+  ctx.font=(cell*0.5)+'px serif';
+  ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.fillText('楚 河',ox+2*cell,oy+4.5*cell);
+  ctx.fillText('汉 界',ox+6*cell,oy+4.5*cell);
+  if(last){
+    ctx.strokeStyle='#2a7';ctx.lineWidth=3;
+    for(const[r,c]of[[last[0],last[1]],[last[2],last[3]]]){
+      ctx.strokeRect(ox+c*cell-cell*0.45,oy+r*cell-cell*0.45,cell*0.9,cell*0.9);
+    }
+  }
+  for(let r=0;r<10;r++)for(let c=0;c<9;c++){
+    const ch=board[r][c];
+    if(ch==='.')continue;
+    const x=ox+c*cell,y=oy+r*cell,rad=cell*0.43;
+    ctx.beginPath();ctx.arc(x,y,rad,0,7);
+    ctx.fillStyle='#f6e2b8';ctx.fill();
+    ctx.lineWidth=2;ctx.strokeStyle=isRed(ch)?'#b22':'#222';ctx.stroke();
+    ctx.beginPath();ctx.arc(x,y,rad-4,0,7);ctx.lineWidth=1;ctx.stroke();
+    ctx.fillStyle=isRed(ch)?'#b22':'#222';
+    ctx.font='bold '+(cell*0.5)+'px serif';
+    ctx.fillText(NAME[ch],x,y+2);
+    if(sel&&sel[0]===r&&sel[1]===c){
+      ctx.beginPath();ctx.arc(x,y,rad+3,0,7);
+      ctx.strokeStyle='#27c';ctx.lineWidth=4;ctx.stroke();
+    }
+  }
+  for(const m of moves){
+    ctx.beginPath();ctx.arc(ox+m[3]*cell,oy+m[2]*cell,cell*0.12,0,7);
+    ctx.fillStyle='rgba(30,140,60,0.8)';ctx.fill();
+  }
+}
+
+// 点击
+cv.addEventListener('pointerdown',e=>{
+  if(over||turn!==1)return;
+  const rect=cv.getBoundingClientRect();
+  const c=Math.round((e.clientX-rect.left-ox)/cell);
+  const r=Math.round((e.clientY-rect.top-oy)/cell);
+  if(!inb(r,c))return;
+  const ch=board[r][c];
+  if(sel){
+    const m=moves.find(x=>x[2]===r&&x[3]===c);
+    if(m){
+      hist.push({m,cap:apply(board,m)});
+      last=m;sel=null;moves=[];turn=-1;
+      if(legal(board,-1).length===0){endGame('你赢了！');return;}
+      setStatus(inCheck(board,-1)?'将军！电脑思考中…':'电脑思考中…');
+      draw();
+      setTimeout(aiMove,350);
+      return;
+    }
+  }
+  if(side(ch)===1){
+    sel=[r,c];
+    moves=legal(board,1).filter(m=>m[0]===r&&m[1]===c);
+  }else{sel=null;moves=[];}
+  draw();
+});
+document.getElementById('restart').onclick=newGame;
+document.getElementById('undo').onclick=()=>{
+  if(over||turn!==1||hist.length<2)return;
+  for(let i=0;i<2;i++){const h=hist.pop();undoMove(board,h.m,h.cap);}
+  last=null;sel=null;moves=[];setStatus();draw();
+};
+window.addEventListener('resize',resize);
+newGame();resize();
+</script>
+</body>
+</html>
